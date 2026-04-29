@@ -5,8 +5,16 @@ import { createI18n } from '../../src/i18n/index.js';
 
 interface RuntimeHarnessOptions {
   coordinator: any;
+<<<<<<< HEAD
   automationJobs?: any;
   sendText: (payload: { externalScopeId: string; content: string }) => Promise<any> | any;
+=======
+  sendText: (payload: {
+    externalScopeId: string;
+    content: string;
+    priority?: 'normal' | 'control';
+  }) => Promise<any> | any;
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
   sendMedia?: (payload: { externalScopeId: string; filePath: string; caption?: string | null }) => Promise<any> | any;
   sendTyping?: (payload: { externalScopeId: string; status: 'start' | 'stop' }) => Promise<void> | void;
   commitSyncCursor?: (syncCursor: string) => Promise<void> | void;
@@ -49,7 +57,11 @@ function makeRuntime({
       async commitSyncCursor(syncCursor: string) {
         await commitSyncCursor?.(syncCursor);
       },
-      async sendText(payload: { externalScopeId: string; content: string }) {
+      async sendText(payload: {
+        externalScopeId: string;
+        content: string;
+        priority?: 'normal' | 'control';
+      }) {
         const result = await sendText(payload);
         return result ?? {
           success: true,
@@ -131,6 +143,7 @@ test('WeixinBridgeRuntime forwards poll events into the bridge coordinator and s
   assert.deepEqual(seen, ['hello']);
   assert.deepEqual(sent, [
     { externalScopeId: 'wxid_1', content: '先看一下当前情况。' },
+    { externalScopeId: 'wxid_1', content: '我继续检查实现细节。' },
     { externalScopeId: 'wxid_1', content: 'line 1\n\nline 2' },
   ]);
   assert.deepEqual(typing, [
@@ -433,6 +446,31 @@ test('WeixinBridgeRuntime sends a compact WeChat approval prompt when Codex requ
   assert.deepEqual(sent, [
     { externalScopeId: 'wxid_1', content: '审批请求 | 1 项\n回复 /allow 查看详情\n快捷回复：/allow 1、/allow 2、/deny' },
     { externalScopeId: 'wxid_1', content: '已继续执行。' },
+  ]);
+});
+
+test('WeixinBridgeRuntime sends slash-command replies with control priority', async () => {
+  const sent: Array<{ externalScopeId: string; content: string; priority?: string }> = [];
+  const runtime = makeRuntime({
+    pollEvents: [{
+      platform: 'weixin',
+      externalScopeId: 'wxid_1',
+      text: '/allow 1',
+    }],
+    sendText: async ({ externalScopeId, content, priority }) => {
+      sent.push({ externalScopeId, content, priority });
+    },
+    coordinator: {
+      async handleInboundEvent() {
+        return completeResponse('已批准，继续执行。');
+      },
+    },
+  });
+
+  await runtime.runOnce();
+
+  assert.deepEqual(sent, [
+    { externalScopeId: 'wxid_1', content: '已批准，继续执行。', priority: 'control' },
   ]);
 });
 
@@ -943,11 +981,12 @@ test('WeixinBridgeRuntime sends only the trailing tail when the final response e
 
   assert.deepEqual(sent, [
     { externalScopeId: 'wxid_1', content: '第一段。' },
-    { externalScopeId: 'wxid_1', content: '第二段。\n\n第三段。' },
+    { externalScopeId: 'wxid_1', content: '第二段。' },
+    { externalScopeId: 'wxid_1', content: '第三段。' },
   ]);
 });
 
-test('WeixinBridgeRuntime merges commentary and final-answer progress into the preview stream', async () => {
+test('WeixinBridgeRuntime only streams stable final-answer paragraph chunks to Weixin', async () => {
   const sent: Array<{ externalScopeId: string; content: string }> = [];
   const runtime = makeRuntime({
     sendText: async ({ externalScopeId, content }) => {
@@ -974,9 +1013,8 @@ test('WeixinBridgeRuntime merges commentary and final-answer progress into the p
   await runtime.runOnce();
 
   assert.deepEqual(sent, [
-    { externalScopeId: 'wxid_1', content: '我先检查一下上下文。' },
-    { externalScopeId: 'wxid_1', content: '最终答案第一段。\n\n最终答案第二段。' },
-    { externalScopeId: 'wxid_1', content: '最终答案第一段。\n\n最终答案第二段。' },
+    { externalScopeId: 'wxid_1', content: '最终答案第一段。' },
+    { externalScopeId: 'wxid_1', content: '最终答案第二段。' },
   ]);
 });
 
@@ -1058,7 +1096,8 @@ test('WeixinBridgeRuntime stops preview after a failed chunk and resumes final d
   assert.equal(maxConcurrentSends, 1);
   assert.deepEqual(sent, [
     { externalScopeId: 'wxid_1', content: '第一段。' },
-    { externalScopeId: 'wxid_1', content: '第二段。\n\n第三段。' },
+    { externalScopeId: 'wxid_1', content: '第二段。' },
+    { externalScopeId: 'wxid_1', content: '第三段。' },
   ]);});
 
 test('WeixinBridgeRuntime sends a fixed failure message when provider marks the final as partial', async () => {

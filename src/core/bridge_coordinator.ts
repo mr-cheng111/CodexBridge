@@ -756,6 +756,8 @@ export class BridgeCoordinator {
         return this.handleRetryCommand(event, options);
       case 'permissions':
         return this.handlePermissionsCommand(event, command.args);
+      case 'grant':
+        return this.handleGrantCommand(event, command.args);
       case 'allow':
         return this.handleAllowCommand(event, command.args);
       case 'deny':
@@ -3547,6 +3549,64 @@ export class BridgeCoordinator {
       this.t('coordinator.permissions.updated', { value: formatAccessPreset(preset) }),
       this.t('coordinator.status.approvalPolicy', { value: access.approvalPolicy }),
       this.t('coordinator.status.sandboxMode', { value: access.sandboxMode }),
+      this.t('coordinator.permissions.nextTurn'),
+    ], buildSessionMeta(session));
+  }
+
+  async handleGrantCommand(event, args) {
+    const scopeRef = toScopeRef(event);
+    const session = this.bridgeSessions.resolveScopeSession(scopeRef);
+    if (!session) {
+      return messageResponse([
+        this.t('coordinator.permissions.noSession'),
+        this.t('coordinator.permissions.setupHint'),
+      ]);
+    }
+    if (args.length === 0) {
+      return messageResponse(
+        renderGrantLines(this.bridgeSessions.getSessionSettings(session.id), this.currentI18n),
+        buildSessionMeta(session),
+      );
+    }
+    const activeResponse = await this.rejectIfActiveTurnForCommand(event, 'grant');
+    if (activeResponse) {
+      return activeResponse;
+    }
+    const rawArg = args.join(' ').trim();
+    if (!rawArg) {
+      return messageResponse([
+        this.t('coordinator.grant.usage'),
+        this.t('coordinator.grant.help'),
+      ], buildSessionMeta(session));
+    }
+    if (['clear', 'reset', 'none'].includes(rawArg.toLowerCase())) {
+      this.bridgeSessions.upsertSessionSettings(session.id, {
+        metadata: {
+          grantedWriteRoots: [],
+        },
+      });
+      return messageResponse([
+        this.t('coordinator.grant.cleared'),
+        this.t('coordinator.permissions.nextTurn'),
+      ], buildSessionMeta(session));
+    }
+    const resolvedPath = resolveGrantedPath(rawArg, normalizeCwd(session.cwd) ?? this.resolveEventCwd(event));
+    if (!resolvedPath) {
+      return messageResponse([
+        this.t('coordinator.grant.usage'),
+        this.t('coordinator.grant.help'),
+      ], buildSessionMeta(session));
+    }
+    const settings = this.bridgeSessions.getSessionSettings(session.id);
+    const grantedWriteRoots = mergeGrantedWriteRoots(settings, resolvedPath);
+    this.bridgeSessions.upsertSessionSettings(session.id, {
+      metadata: {
+        grantedWriteRoots,
+      },
+    });
+    return messageResponse([
+      this.t('coordinator.grant.added', { value: resolvedPath }),
+      this.t('coordinator.grant.current', { value: grantedWriteRoots.join(', ') }),
       this.t('coordinator.permissions.nextTurn'),
     ], buildSessionMeta(session));
   }
@@ -7907,6 +7967,7 @@ function renderCommandBlockedMessage(commandName, interruptRequested, i18n: Tran
     retry: i18n.t('coordinator.action.retry'),
     restart: i18n.t('coordinator.action.restart'),
     permissions: i18n.t('coordinator.action.permissions'),
+    grant: i18n.t('coordinator.action.grant'),
   }[commandName] ?? i18n.t('coordinator.action.generic');
   if (interruptRequested) {
     return i18n.t('coordinator.blocked.waitThenAction', { action });
@@ -11731,6 +11792,25 @@ function getCommandHelpSpecs(i18n: Translator) {
       i18n.t('coordinator.help.note.permissions'),
     ],
   }),
+  grant: freezeCommandHelp({
+    name: 'grant',
+    aliases: ['gr'],
+    summary: i18n.t('coordinator.help.summary.grant'),
+    usage: [
+      '/grant',
+      '/grant <path>',
+      '/grant clear',
+      '/grant -h',
+    ],
+    examples: [
+      '/grant /tmp/project',
+      '/grant ./artifacts',
+      '/grant clear',
+    ],
+    notes: [
+      i18n.t('coordinator.help.note.grant'),
+    ],
+  }),
   allow: freezeCommandHelp({
     name: 'allow',
     aliases: ['al'],
@@ -11874,6 +11954,7 @@ const COMMAND_HELP_ORDER = Object.freeze([
   'peek',
   'rename',
   'permissions',
+  'grant',
   'allow',
   'deny',
   'reconnect',
@@ -11923,6 +12004,7 @@ const COMMAND_ALIAS_DEFINITIONS = Object.freeze({
   peek: ['pk'],
   rename: ['rn'],
   permissions: ['perm'],
+  grant: ['gr'],
   allow: ['al'],
   deny: ['dn'],
   reconnect: ['rc'],
@@ -14040,23 +14122,77 @@ function extractInstructionsInlineContent(text: string) {
 }
 
 function renderPermissionsLines(settings, i18n: Translator) {
+  const grantRoots = readGrantedWriteRoots(settings);
   return [
     i18n.t('coordinator.permissions.current', { value: formatAccessPreset(resolveAccessPreset(settings)) }),
     i18n.t('coordinator.status.approvalPolicy', { value: resolveApprovalPolicy(settings) }),
     i18n.t('coordinator.status.sandboxMode', { value: resolveSandboxMode(settings) }),
+    i18n.t('coordinator.grant.current', {
+      value: grantRoots.length > 0 ? grantRoots.join(', ') : i18n.t('common.notSet'),
+    }),
     '',
     i18n.t('coordinator.permissions.availableCommands'),
     '- /permissions read-only',
     '- /permissions default',
     '- /permissions full-access',
+    '- /grant <path>',
+    '- /grant clear',
     '',
     i18n.t('coordinator.permissions.notes'),
     i18n.t('coordinator.permissions.readOnlyDesc'),
     i18n.t('coordinator.permissions.defaultDesc'),
     i18n.t('coordinator.permissions.fullAccessDesc'),
+    i18n.t('coordinator.grant.note'),
     '',
     i18n.t('coordinator.permissions.applyNextTurn'),
   ];
+}
+
+function renderGrantLines(settings, i18n: Translator) {
+  const grantRoots = readGrantedWriteRoots(settings);
+  return [
+    i18n.t('coordinator.grant.title'),
+    i18n.t('coordinator.grant.current', {
+      value: grantRoots.length > 0 ? grantRoots.join(', ') : i18n.t('common.notSet'),
+    }),
+    '',
+    i18n.t('coordinator.grant.commands'),
+    '- /grant <path>',
+    '- /grant clear',
+    '',
+    i18n.t('coordinator.grant.note'),
+    i18n.t('coordinator.permissions.applyNextTurn'),
+  ];
+}
+
+function readGrantedWriteRoots(settings): string[] {
+  const raw = settings?.metadata?.grantedWriteRoots;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return [...new Set(
+    raw
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean),
+  )];
+}
+
+function mergeGrantedWriteRoots(settings, nextRoot: string): string[] {
+  return [...new Set([...readGrantedWriteRoots(settings), nextRoot])];
+}
+
+function resolveGrantedPath(rawPath: string, baseCwd: string | null): string | null {
+  const normalized = String(rawPath ?? '').trim();
+  if (!normalized) {
+    return null;
+  }
+  if (path.isAbsolute(normalized)) {
+    return path.normalize(normalized);
+  }
+  if (!baseCwd) {
+    return null;
+  }
+  return path.resolve(baseCwd, normalized);
 }
 
 function parseAllowCommandArgs(args): { option: 1 | 2 | 3 | null; requestIndex: number } {

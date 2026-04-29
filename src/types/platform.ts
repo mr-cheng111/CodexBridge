@@ -65,6 +65,7 @@ export interface PlatformPluginContract {
   sendText?(params: {
     externalScopeId: string;
     content: string;
+    priority?: 'normal' | 'control';
   }): Promise<PlatformTextDeliveryResult | null | undefined>;
   sendTyping?(params: {
     externalScopeId: string;

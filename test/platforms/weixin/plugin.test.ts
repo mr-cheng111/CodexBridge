@@ -297,6 +297,55 @@ test('WeixinPlatformPlugin aggregates short lines into delivery chunks under the
   assert.ok(Buffer.byteLength(deliveredText, 'utf8') < 2048);
 });
 
+test('WeixinPlatformPlugin lets control-priority sends bypass the cooldown gate', async () => {
+  let now = 0;
+  const sleepCalls: number[] = [];
+  const sentAt: number[] = [];
+  const plugin = new WeixinPlatformPlugin({
+    nowFn: () => now,
+    sleepImpl: async (ms) => {
+      sleepCalls.push(ms);
+      now += ms;
+    },
+    chunkIntervalMs: 3000,
+    config: {
+      enabled: true,
+      accountId: 'bot-account',
+      token: 'token',
+      baseUrl: 'https://ilinkai.weixin.qq.com',
+      cdnBaseUrl: 'https://novac2c.cdn.weixin.qq.com/c2c',
+      dmPolicy: 'open',
+      groupPolicy: 'disabled',
+      allowFrom: [],
+      groupAllowFrom: [],
+      stateDir: '/tmp',
+      accountsDir: '/tmp',
+      maxMessageLength: 4000,
+    },
+    accountStore: new WeixinAccountStore({ rootDir: makeTempAccountsDir() }),
+  });
+
+  plugin.client = {
+    async sendMessage() {
+      sentAt.push(now);
+      return { ret: 0 };
+    },
+  } as any;
+
+  await plugin.sendText({
+    externalScopeId: 'wxid_sender',
+    content: '普通消息',
+  });
+  await plugin.sendText({
+    externalScopeId: 'wxid_sender',
+    content: '控制消息',
+    priority: 'control',
+  });
+
+  assert.deepEqual(sleepCalls, []);
+  assert.deepEqual(sentAt, [0, 0]);
+});
+
 test('WeixinPlatformPlugin builds typing payloads when a typing ticket is known', () => {
   const plugin = makePlugin({
     config: {

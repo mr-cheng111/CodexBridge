@@ -46,7 +46,11 @@ interface PlatformPluginLike {
   stop(): Promise<void>;
   pollOnce(): Promise<{ syncCursor?: string | null; events: InboundTextEvent[] }>;
   commitSyncCursor?(syncCursor: string | null | undefined): Promise<void> | void;
-  sendText(params: { externalScopeId: string; content: string }): Promise<DeliveryResult | null | undefined>;
+  sendText(params: {
+    externalScopeId: string;
+    content: string;
+    priority?: 'normal' | 'control';
+  }): Promise<DeliveryResult | null | undefined>;
   sendTyping?(params: { externalScopeId: string; status: 'start' | 'stop' }): Promise<void> | void;
   sendMedia?(params: { externalScopeId: string; filePath: string; caption?: string | null }): Promise<PlatformMediaDeliveryResult | null | undefined>;
 }
@@ -374,6 +378,7 @@ export class WeixinBridgeRuntime {
       const delivery = await this.sendTextWithRetry({
         externalScopeId: event.externalScopeId,
         content,
+        priority: 'control',
       });
       if (!delivery.success && this.isRateLimitedDeliveryFailure(delivery)) {
         await this.ensureScopeNoticeDelivered(
@@ -454,7 +459,11 @@ export class WeixinBridgeRuntime {
       attachmentCount: Array.isArray(event?.attachments) ? event.attachments.length : 0,
     });
     const typingStart = this.safeSendTyping(event.externalScopeId, 'start');
+<<<<<<< HEAD
     const stopTypingKeepalive = this.startTypingKeepalive(event.externalScopeId);
+=======
+    const responsePriority = resolveResponsePriority(event);
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
     try {
       const response = await this.bridgeCoordinator.handleInboundEvent(event, {
         onProgress: async (progress) => {
@@ -505,7 +514,13 @@ export class WeixinBridgeRuntime {
           deliveryContent: '',
         });
       } else if (hasComparableFinalText || codexTurnMeta) {
-        const finalDelivery = await this.ensureFinalDelivered(event, streamState, response, codexTurnMeta);
+        const finalDelivery = await this.ensureFinalDelivered(
+          event,
+          streamState,
+          response,
+          codexTurnMeta,
+          responsePriority,
+        );
         debugRuntime('final_delivery_decision', {
           scopeId: event.externalScopeId,
           outputState: codexTurnMeta?.outputState ?? null,
@@ -539,7 +554,7 @@ export class WeixinBridgeRuntime {
   ): Promise<void> {
     if (
       !progress
-      || !['commentary', 'final_answer'].includes(progress.outputKind)
+      || progress.outputKind !== 'final_answer'
       || streamState.streamingDisabled
       || streamState.previewStopped
     ) {
@@ -553,6 +568,7 @@ export class WeixinBridgeRuntime {
       pendingPreviewLength: streamState.pendingPreview.length,
       streamedLength: streamState.streamedText.length,
     });
+    let delta = String(progress.delta ?? '');
     if (progress.outputKind === 'final_answer') {
       const nextText = String(progress.text ?? '');
       if (nextText) {
@@ -565,11 +581,18 @@ export class WeixinBridgeRuntime {
           streamState.lastObservedFinal = nextText;
           return;
         }
+        if (!delta) {
+          delta = streamState.lastObservedFinal
+            ? nextText.slice(streamState.lastObservedFinal.length)
+            : nextText;
+        }
         streamState.lastObservedFinal = nextText;
       }
     }
 
-    const delta = String(progress.delta ?? progress.text ?? '');
+    if (!delta) {
+      delta = String(progress.text ?? '');
+    }
     if (!delta) {
       return;
     }
@@ -625,7 +648,11 @@ export class WeixinBridgeRuntime {
       if (!streamState.pendingPreview) {
         return;
       }
-      const chunk = extractTimedPreviewChunk(streamState.pendingPreview, this.previewSoftTargetBytes);
+      const chunk = extractTimedPreviewChunk(
+        streamState.pendingPreview,
+        this.previewSoftTargetBytes,
+        this.previewHardLimitBytes,
+      );
       if (!chunk) {
         return;
       }
@@ -682,6 +709,7 @@ export class WeixinBridgeRuntime {
         ? U | null
         : null
       : null,
+    priority: 'normal' | 'control' = 'normal',
   ): Promise<FinalDelivery> {
     await this.stopPreviewStreaming(streamState);
 
@@ -716,6 +744,7 @@ export class WeixinBridgeRuntime {
         const delivery = await this.sendTextWithRetry({
           externalScopeId: event.externalScopeId,
           content: commitContent,
+          priority,
         });
         partialCommitDelivery = delivery;
         if (delivery.success) {
@@ -739,6 +768,7 @@ export class WeixinBridgeRuntime {
       const failureDelivery = await this.sendTextWithRetry({
         externalScopeId: event.externalScopeId,
         content: failureMessage,
+        priority,
       });
       if (
         !failureDelivery.success
@@ -813,6 +843,7 @@ export class WeixinBridgeRuntime {
       const delivery = await this.sendTextWithRetry({
         externalScopeId: event.externalScopeId,
         content: commitContent,
+        priority,
       });
       if (delivery.success) {
         return {
@@ -892,11 +923,17 @@ export class WeixinBridgeRuntime {
   async sendTextWithRetry({
     externalScopeId,
     content,
+    priority = 'normal',
   }: {
     externalScopeId: string;
     content: string;
+    priority?: 'normal' | 'control';
   }): Promise<DeliveryResult> {
-    const result = await this.platformPlugin.sendText({ externalScopeId, content });
+    const result = await this.platformPlugin.sendText({
+      externalScopeId,
+      content,
+      priority,
+    });
     return this.normalizeTextDeliveryResult(result, content);
   }
 
@@ -922,7 +959,11 @@ export class WeixinBridgeRuntime {
     externalScopeId: string;
     content: string;
   }): Promise<DeliveryResult> {
-    const result = await this.platformPlugin.sendText({ externalScopeId, content });
+    const result = await this.platformPlugin.sendText({
+      externalScopeId,
+      content,
+      priority: 'control',
+    });
     return this.normalizeTextDeliveryResult(result, content);
   }
 
@@ -1671,25 +1712,42 @@ function appendPreviewText(streamState: StreamState, chunk: string): void {
 }
 
 function extractImmediatePreviewChunk(text: string, hardLimitBytes: number): string {
-  const boundary = findSentenceBoundary(text, hardLimitBytes);
-  if (boundary > 0) {
-    return text.slice(0, boundary);
-  }
-  return '';
+  return extractPreviewChunkAtBoundary(text, hardLimitBytes, hardLimitBytes);
 }
 
-function extractTimedPreviewChunk(text: string, softTargetBytes: number): string {
+function extractTimedPreviewChunk(text: string, softTargetBytes: number, hardLimitBytes: number): string {
   const bytes = utf8ByteLength(text);
   if (bytes <= 0) {
     return '';
   }
-  if (bytes <= softTargetBytes) {
-    return text;
-  }
-  return sliceByUtf8Bytes(text, softTargetBytes);
+  return extractPreviewChunkAtBoundary(text, softTargetBytes, hardLimitBytes);
 }
 
-function findSentenceBoundary(text: string, byteLimit: number): number {
+function extractPreviewChunkAtBoundary(text: string, targetBytes: number, hardLimitBytes: number): string {
+  const bytes = utf8ByteLength(text);
+  if (bytes <= 0) {
+    return '';
+  }
+  const preferredBoundary = findPreferredPreviewBoundary(text, targetBytes);
+  if (preferredBoundary > 0) {
+    return text.slice(0, preferredBoundary);
+  }
+  if (bytes <= targetBytes) {
+    return '';
+  }
+  const forcedBoundary = findPreferredPreviewBoundary(text, hardLimitBytes);
+  if (forcedBoundary > 0) {
+    return text.slice(0, forcedBoundary);
+  }
+  if (bytes < hardLimitBytes) {
+    return '';
+  }
+  return sliceByUtf8Bytes(text, hardLimitBytes);
+}
+
+function findPreferredPreviewBoundary(text: string, byteLimit: number): number {
+  let paragraphBoundary = -1;
+  let lineBoundary = -1;
   let sentenceBoundary = -1;
   let bytes = 0;
   for (let index = 0; index < text.length; index += 1) {
@@ -1698,14 +1756,22 @@ function findSentenceBoundary(text: string, byteLimit: number): number {
       break;
     }
     if (text[index] === '\n' && text[index + 1] === '\n') {
-      return index + 2;
+      paragraphBoundary = index + 2;
+      continue;
+    }
+    if (text[index] === '\n') {
+      lineBoundary = index + 1;
+      continue;
     }
     if ('。！？.!?；;'.includes(text[index])) {
       sentenceBoundary = index + 1;
-      break;
     }
   }
-  return sentenceBoundary;
+  return paragraphBoundary > 0
+    ? paragraphBoundary
+    : lineBoundary > 0
+      ? lineBoundary
+      : sentenceBoundary;
 }
 
 function sliceByUtf8Bytes(text: string, byteLimit: number): string {
@@ -1773,6 +1839,10 @@ function shouldDelayInboundEvent(event: InboundTextEvent): boolean {
   return !parseSlashCommand(String(event?.text ?? ''))
     && hasAttachments(event)
     && !String(event?.text ?? '').trim();
+}
+
+function resolveResponsePriority(event: InboundTextEvent): 'normal' | 'control' {
+  return parseSlashCommand(String(event?.text ?? '')) ? 'control' : 'normal';
 }
 
 function hasAttachments(event: InboundTextEvent | null | undefined): boolean {
