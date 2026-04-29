@@ -189,15 +189,24 @@ test('CodexProviderPlugin normalizes legacy service tier values before calling t
   assert.deepEqual(seenServiceTiers, ['fast', 'flex']);
 });
 
+<<<<<<< HEAD
 test('CodexProviderPlugin forwards plan collaboration mode into startTurn', async () => {
   let seenCollaborationMode: string | null = null;
+=======
+test('CodexProviderPlugin forwards granted writable roots into the app client', async () => {
+  let seenWritableRoots = null;
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
   const plugin = makePlugin(() => ({
     async start() {},
     async startThread() {
       return { threadId: 'thread-1', cwd: '/tmp/work', title: null };
     },
     async startTurn(params: any) {
+<<<<<<< HEAD
       seenCollaborationMode = params.collaborationMode;
+=======
+      seenWritableRoots = params.writableRoots;
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
       return {
         outputText: 'done',
         threadId: params.threadId,
@@ -218,6 +227,7 @@ test('CodexProviderPlugin forwards plan collaboration mode into startTurn', asyn
   }));
 
   await plugin.startTurn({
+<<<<<<< HEAD
     providerProfile: makeProfile({ defaultModel: 'gpt-5.4' }),
     bridgeSession: makeBridgeSession({ codexThreadId: 'thread-1' }),
     sessionSettings: makeSessionSettings({ collaborationMode: 'plan' }),
@@ -451,6 +461,24 @@ test('CodexProviderPlugin delegates plugin catalog reads to the app client', asy
   assert.equal(oauth.authorizationUrl, 'https://example.com/oauth/openai-docs');
   assert.equal(mcpOauthCalls[0]?.name, 'openai-docs');
   assert.equal(mcpReloadCalls.length, 1);
+=======
+    providerProfile: makeProfile(),
+    bridgeSession: makeBridgeSession(),
+    sessionSettings: makeSessionSettings({
+      metadata: {
+        grantedWriteRoots: ['/tmp/work/logs', '/tmp/work/artifacts', '/tmp/work/logs'],
+      },
+    }),
+    event: {
+      platform: 'weixin',
+      externalScopeId: 'wxid_1',
+      text: 'hello',
+    },
+    inputText: 'hello',
+  });
+
+  assert.deepEqual(seenWritableRoots, ['/tmp/work/logs', '/tmp/work/artifacts']);
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
 });
 
 test('CodexProviderPlugin turns inbound attachments into text prompt plus localImage inputs', async () => {

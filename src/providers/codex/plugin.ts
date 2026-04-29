@@ -178,6 +178,7 @@ export class CodexProviderPlugin {
     const turnInput = buildCodexTurnInput(event, inputText);
     const developerInstructions = buildDeveloperInstructions(event);
     const personality = normalizeCodexPersonality(sessionSettings?.personality ?? null);
+    const writableRoots = resolveGrantedWritableRoots(sessionSettings);
     const result = await client.startTurn({
       threadId: bridgeSession.codexThreadId,
       inputText: turnInput[0]?.type === 'text' ? turnInput[0].text : inputText,
@@ -189,7 +190,12 @@ export class CodexProviderPlugin {
       personality,
       approvalPolicy: sessionSettings?.approvalPolicy ?? 'on-request',
       sandboxMode: sessionSettings?.sandboxMode ?? 'workspace-write',
+<<<<<<< HEAD
       collaborationMode: normalizeCodexCollaborationMode(sessionSettings?.collaborationMode ?? null),
+=======
+      writableRoots,
+      collaborationMode: 'default',
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
       developerInstructions,
       onProgress,
       onTurnStarted,
@@ -847,6 +853,19 @@ function normalizeCodexServiceTier(value: string | null | undefined): string | n
   return normalized;
 }
 
+<<<<<<< HEAD
 function normalizeCodexCollaborationMode(value: string | null | undefined): 'default' | 'plan' {
   return String(value ?? '').trim().toLowerCase() === 'plan' ? 'plan' : 'default';
+=======
+function resolveGrantedWritableRoots(sessionSettings: SessionSettings | null | undefined): string[] {
+  const raw = sessionSettings?.metadata?.grantedWriteRoots;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return [...new Set(
+    raw
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean),
+  )];
+>>>>>>> 6915368 (feat(weixin): add grant command and control-priority delivery)
 }

@@ -780,7 +780,7 @@ test('CodexAppClient keeps waiting past the nominal timeout while an approval re
   assert.equal(client.getPendingApprovals({ threadId: 'thread-1', turnId: 'turn-1' }).length, 1);
 });
 
-test('CodexAppClient fails when an accepted approval produces no follow-up signal for minutes', async () => {
+test('CodexAppClient fails fast when an accepted approval produces no follow-up signal', async () => {
   let now = 0;
   let approvalSent = false;
   const sent: any[] = [];
@@ -858,8 +858,8 @@ test('CodexAppClient fails when an accepted approval produces no follow-up signa
       decision: 'accept',
     },
   }]);
-  assert.ok(now >= 300_000);
-  assert.ok(now < 900_000);
+  assert.ok(now >= 90_000);
+  assert.ok(now < 180_000);
 });
 
 test('CodexAppClient does not fail slow approved commands before the idle limit elapses', async () => {
@@ -905,7 +905,7 @@ test('CodexAppClient does not fail slow approved commands before the idle limit 
           });
         });
       }
-      if (now >= 240_000 && !completionNotified) {
+      if (now >= 60_000 && !completionNotified) {
         completionNotified = true;
         queueMicrotask(() => {
           client.handleMessage(JSON.stringify({
@@ -921,7 +921,7 @@ test('CodexAppClient does not fail slow approved commands before the idle limit 
           }));
         });
       }
-      const completed = now >= 241_000;
+      const completed = now >= 61_000;
       return {
         thread: {
           id: 'thread-1',
@@ -961,8 +961,8 @@ test('CodexAppClient does not fail slow approved commands before the idle limit 
       decision: 'accept',
     },
   }]);
-  assert.ok(now >= 241_000);
-  assert.ok(now < 300_000);
+  assert.ok(now >= 61_000);
+  assert.ok(now < 90_000);
 });
 
 test('CodexAppClient startTurn returns generated image outputs when thread items include saved paths', async () => {
@@ -1269,6 +1269,50 @@ test('CodexAppClient forwards personality into turn/start payload', async () => 
 
   const turnStart = calls.find(([method]) => method === 'turn/start')?.[1];
   assert.equal(turnStart.personality, 'none');
+});
+
+test('CodexAppClient forwards writable roots into workspace-write sandbox policy', async () => {
+  const client = new CodexAppClient({
+    codexCliBin: 'codex',
+  });
+
+  const calls = [];
+  client.request = async (method, params) => {
+    calls.push([method, params]);
+    if (method === 'turn/start') {
+      return { turn: { id: 'turn-1' } };
+    }
+    if (method === 'thread/read') {
+      return {
+        thread: {
+          id: 'thread-1',
+          name: 'Thread 1',
+          turns: [{
+            id: 'turn-1',
+            status: 'completed',
+            items: [{
+              type: 'assistant_message',
+              text: 'done',
+            }],
+          }],
+        },
+      };
+    }
+    return {};
+  };
+
+  await client.startTurn({
+    threadId: 'thread-1',
+    inputText: 'hello',
+    writableRoots: ['/tmp/work/logs', '/tmp/work/artifacts', '/tmp/work/logs'],
+    timeoutMs: 10,
+  });
+
+  const turnStart = calls.find(([method]) => method === 'turn/start')?.[1];
+  assert.deepEqual(turnStart.sandboxPolicy, {
+    type: 'workspaceWrite',
+    writableRoots: ['/tmp/work/logs', '/tmp/work/artifacts'],
+  });
 });
 
 test('CodexAppClient notifies onTurnStarted before waiting for turn completion', async () => {

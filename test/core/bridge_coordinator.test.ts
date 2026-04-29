@@ -7428,14 +7428,27 @@ test('/permissions shows current access settings and updates the preset for the 
   assert.equal(statusBefore.messages[0]?.text ?? '', '当前权限预设：default');
   assert.equal(statusBefore.messages[1]?.text ?? '', '审批策略：on-request');
   assert.equal(statusBefore.messages[2]?.text ?? '', '沙箱模式：workspace-write');
-  assert.equal(statusBefore.messages[4]?.text ?? '', '可选命令：');
-  assert.equal(statusBefore.messages[5]?.text ?? '', '- /permissions read-only');
-  assert.equal(statusBefore.messages[6]?.text ?? '', '- /permissions default');
-  assert.equal(statusBefore.messages[7]?.text ?? '', '- /permissions full-access');
-  assert.equal(statusBefore.messages[9]?.text ?? '', '说明：');
-  assert.equal(statusBefore.messages[10]?.text ?? '', '- read-only：按需审批 + 只读');
-  assert.equal(statusBefore.messages[11]?.text ?? '', '- default：按需审批 + 工作区可写');
-  assert.equal(statusBefore.messages[12]?.text ?? '', '- full-access：不审批 + 完全访问');
+  assert.equal(statusBefore.messages[3]?.text ?? '', '当前目录授权：（未设置）');
+  assert.equal(statusBefore.messages[5]?.text ?? '', '可选命令：');
+  assert.equal(statusBefore.messages[6]?.text ?? '', '- /permissions read-only');
+  assert.equal(statusBefore.messages[7]?.text ?? '', '- /permissions default');
+  assert.equal(statusBefore.messages[8]?.text ?? '', '- /permissions full-access');
+  assert.equal(statusBefore.messages[9]?.text ?? '', '- /grant <path>');
+  assert.equal(statusBefore.messages[10]?.text ?? '', '- /grant clear');
+  assert.equal(statusBefore.messages[12]?.text ?? '', '说明：');
+  assert.equal(statusBefore.messages[13]?.text ?? '', '- read-only：按需审批 + 只读');
+  assert.equal(statusBefore.messages[14]?.text ?? '', '- default：按需审批 + 工作区可写');
+  assert.equal(statusBefore.messages[15]?.text ?? '', '- full-access：不审批 + 完全访问');
+
+  const grantUpdated = await runtime.services.bridgeCoordinator.handleInboundEvent({
+    platform: 'weixin',
+    externalScopeId: 'wx-user-1',
+    text: '/grant ./sandbox-extra',
+  });
+
+  assert.equal(grantUpdated.messages[0]?.text ?? '', '已添加目录授权：/tmp/openai-default/sandbox-extra');
+  assert.equal(grantUpdated.messages[1]?.text ?? '', '当前目录授权：/tmp/openai-default/sandbox-extra');
+  assert.equal(grantUpdated.messages[2]?.text ?? '', '下一轮生效。');
 
   const updated = await runtime.services.bridgeCoordinator.handleInboundEvent({
     platform: 'weixin',
@@ -7458,6 +7471,7 @@ test('/permissions shows current access settings and updates the preset for the 
   assert.equal(lastTurn?.sessionSettings?.accessPreset, 'full-access');
   assert.equal(lastTurn?.sessionSettings?.approvalPolicy, 'never');
   assert.equal(lastTurn?.sessionSettings?.sandboxMode, 'danger-full-access');
+  assert.deepEqual(lastTurn?.sessionSettings?.metadata?.grantedWriteRoots ?? [], ['/tmp/openai-default/sandbox-extra']);
 });
 
 test('/permissions rejects unknown presets', async () => {
@@ -7476,6 +7490,40 @@ test('/permissions rejects unknown presets', async () => {
   });
 
   assert.equal(result.messages[0]?.text ?? '', '用法：/permissions [read-only|default|full-access]');
+});
+
+test('/grant shows, adds, and clears directory grants for the next turn', async () => {
+  const { runtime } = makeRuntime();
+
+  await runtime.services.bridgeCoordinator.handleInboundEvent({
+    platform: 'weixin',
+    externalScopeId: 'wx-user-grant',
+    text: 'hello',
+  });
+
+  const empty = await runtime.services.bridgeCoordinator.handleInboundEvent({
+    platform: 'weixin',
+    externalScopeId: 'wx-user-grant',
+    text: '/grant',
+  });
+  assert.equal(empty.messages[0]?.text ?? '', '额外可写目录：');
+  assert.equal(empty.messages[1]?.text ?? '', '当前目录授权：（未设置）');
+
+  const added = await runtime.services.bridgeCoordinator.handleInboundEvent({
+    platform: 'weixin',
+    externalScopeId: 'wx-user-grant',
+    text: '/grant ./logs',
+  });
+  assert.equal(added.messages[0]?.text ?? '', '已添加目录授权：/tmp/openai-default/logs');
+  assert.equal(added.messages[1]?.text ?? '', '当前目录授权：/tmp/openai-default/logs');
+
+  const cleared = await runtime.services.bridgeCoordinator.handleInboundEvent({
+    platform: 'weixin',
+    externalScopeId: 'wx-user-grant',
+    text: '/grant clear',
+  });
+  assert.equal(cleared.messages[0]?.text ?? '', '已清空目录授权。');
+  assert.equal(cleared.messages[1]?.text ?? '', '下一轮生效。');
 });
 
 test('bridge coordinator converts Codex turn timeout into a user-visible timeout state', async () => {

@@ -540,6 +540,7 @@ export class CodexAppClient extends EventEmitter {
     serviceTier = null,
     personality = null,
     sandboxMode = 'workspace-write',
+    writableRoots = [],
     approvalPolicy = 'on-request',
     collaborationMode = 'default',
     developerInstructions = '',
@@ -557,6 +558,7 @@ export class CodexAppClient extends EventEmitter {
     serviceTier?: string | null;
     personality?: string | null;
     sandboxMode?: string;
+    writableRoots?: string[];
     approvalPolicy?: string;
     collaborationMode?: string;
     developerInstructions?: string;
@@ -598,7 +600,7 @@ export class CodexAppClient extends EventEmitter {
         }],
       cwd,
       approvalPolicy,
-      sandboxPolicy: mapSandboxPolicy(sandboxMode),
+      sandboxPolicy: mapSandboxPolicy(sandboxMode, writableRoots),
       model,
       serviceTier,
       effort,
@@ -2889,14 +2891,19 @@ function mergeModelCatalog(baseModels, overlayModels) {
   return merged;
 }
 
-function mapSandboxPolicy(mode) {
+function mapSandboxPolicy(mode, writableRoots: string[] = []) {
+  const normalizedWritableRoots = Array.isArray(writableRoots)
+    ? [...new Set(writableRoots.map((value) => normalizeNullableString(value)).filter(Boolean))]
+    : [];
   if (mode === 'read-only') {
     return { type: 'readOnly' };
   }
   if (mode === 'danger-full-access') {
     return { type: 'dangerFullAccess' };
   }
-  return { type: 'workspaceWrite' };
+  return normalizedWritableRoots.length > 0
+    ? { type: 'workspaceWrite', writableRoots: normalizedWritableRoots }
+    : { type: 'workspaceWrite' };
 }
 
 const TERMINAL_TURN_STATUS_KEYS = new Set([
@@ -2950,9 +2957,9 @@ function computeTerminalSettleMs(timeoutMs) {
 function computeApprovedExecutionIdleLimitMs(timeoutMs) {
   const numericTimeout = Number(timeoutMs || 0);
   if (!Number.isFinite(numericTimeout) || numericTimeout <= 0) {
-    return 300_000;
+    return 90_000;
   }
-  return Math.min(Math.max(180_000, Math.floor(numericTimeout / 3)), 300_000);
+  return Math.min(Math.max(45_000, Math.floor(numericTimeout / 6)), 90_000);
 }
 
 function buildApprovedExecutionStallError({

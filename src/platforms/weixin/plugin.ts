@@ -402,7 +402,15 @@ export class WeixinPlatformPlugin implements Pick<PlatformPluginContract, 'id' |
     return { path: filePath };
   }
 
-  async sendText({ externalScopeId, content }: { externalScopeId: string; content: string }) {
+  async sendText({
+    externalScopeId,
+    content,
+    priority = 'normal',
+  }: {
+    externalScopeId: string;
+    content: string;
+    priority?: 'normal' | 'control';
+  }) {
     if (!this.client) {
       return {
         success: false,
@@ -436,6 +444,7 @@ export class WeixinPlatformPlugin implements Pick<PlatformPluginContract, 'id' |
       const outcome = await this.sendDeliveryWithRetry({
         externalScopeId,
         delivery,
+        priority,
       });
       if (!outcome.success) {
         return {
@@ -461,10 +470,11 @@ export class WeixinPlatformPlugin implements Pick<PlatformPluginContract, 'id' |
     };
   }
 
-  async sendDeliveryWithRetry({ externalScopeId, delivery, maxAttempts = 4 }: {
+  async sendDeliveryWithRetry({ externalScopeId, delivery, maxAttempts = 4, priority = 'normal' }: {
     externalScopeId: string;
     delivery: WeixinTextDelivery;
     maxAttempts?: number;
+    priority?: 'normal' | 'control';
   }) {
     const chunkText = delivery.payload.msg.item_list[0].text_item.text;
     let lastError = null;
@@ -480,7 +490,9 @@ export class WeixinPlatformPlugin implements Pick<PlatformPluginContract, 'id' |
           text: chunkText,
           contextToken: delivery.payload.msg.context_token ?? null,
           clientId: delivery.payload.msg.client_id,
-        }) ?? { ret: -1 });
+        }) ?? { ret: -1 }, {
+          respectCooldown: priority !== 'control',
+        });
         debugWeixin('send_text_result', {
           scopeId: externalScopeId,
           clientId: delivery.payload.msg.client_id,
@@ -720,7 +732,11 @@ export class WeixinPlatformPlugin implements Pick<PlatformPluginContract, 'id' |
     };
   }
 
-  async runWithMessageSendGate<T>(task: () => Promise<T>): Promise<T> {
+  async runWithMessageSendGate<T>(
+    task: () => Promise<T>,
+    options: { respectCooldown?: boolean } = {},
+  ): Promise<T> {
+    const { respectCooldown = true } = options;
     let releaseCurrent: (() => void) | null = null;
     const previous = this.messageSendQueue;
     this.messageSendQueue = new Promise<void>((resolve) => {
@@ -729,7 +745,7 @@ export class WeixinPlatformPlugin implements Pick<PlatformPluginContract, 'id' |
     await previous.catch(() => {});
     try {
       const waitMs = Math.max(0, this.nextMessageSendAt - this.nowFn());
-      if (waitMs > 0) {
+      if (respectCooldown && waitMs > 0) {
         await this.sleepImpl(waitMs);
       }
       const result = await task();
